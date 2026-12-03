@@ -61,7 +61,9 @@ export function App() {
             <Route element={<TenantPermissionGate permission="appointments.manage" feature="agenda" />}><Route path="convites-agenda" element={<BookingInvitesPage />} /></Route>
             <Route element={<TenantPermissionGate permission="patients.read" feature="patients" />}><Route path="pacientes" element={<PatientsPage />} /></Route>
             <Route element={<TenantPermissionGate permission="clinical.read" feature="clinical_records" />}><Route path="pacientes/:patientId/clinico" element={<PatientClinicalPage />} /><Route path="pacientes/:patientId/odontograma" element={<PatientOdontogramPage />} /><Route path="pacientes/:patientId/tratamento" element={<PatientTreatmentPage />} /></Route>
-            <Route element={<TenantPermissionGate permission="clinical.read" feature="clinical_photos" />}><Route path="pacientes/:patientId/fotos" element={<ClinicalPhotosPage />} /></Route>
+            <Route element={<TenantPermissionGate permission="clinical.read" feature="clinical_photos" />}><Route path="pacientes/:patientId/fotos" element={import.meta.env.VITE_ENABLE_CLINICAL_MEDIA === 'true'
+              ? <ClinicalPhotosPage />
+              : <section className="state-page"><h1>Fotos clínicas indisponíveis</h1><p>Este ambiente não tem armazenamento privado de fotos habilitado. Os demais dados clínicos não são afetados.</p></section>} /></Route>
           </Route>
         </Route>
       </Route>

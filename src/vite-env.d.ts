@@ -21,4 +21,5 @@ interface ImportMeta {
 
 interface ImportMetaEnv {
   readonly VITE_ENABLE_WORKFLOW_LAB?: 'true';
+  readonly VITE_ENABLE_CLINICAL_MEDIA?: 'true';
 }

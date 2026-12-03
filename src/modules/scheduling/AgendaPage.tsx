@@ -4,7 +4,7 @@ import { demoAppointments, demoPatients, demoResources } from '../../sample/demo
 import type { Appointment, Patient, Procedure, Professional, ScheduleBlock, ScheduleResource } from '../../domain/types';
 import { db } from '../../lib/firebase';
 import { listTenantRecords } from '../../lib/tenantData';
-import { cancelAppointment, saveAppointment } from '../../lib/appointmentClient';
+import { cancelAppointment, saveAppointment, updateAppointmentStatus } from '../../lib/appointmentClient';
 import { adjacentAgendaDay, agendaDayWindow, localDateString } from '../../lib/agendaDate';
 import { useReadyTenantAccess } from '../tenant/TenantContext';
 
@@ -44,6 +44,11 @@ export function AgendaPage() {
   const [message, setMessage] = useState('');
   const [selectedDay,setSelectedDay] = useState(()=>localDateString(new Date()));
   const [cancelPendingId,setCancelPendingId] = useState<string|null>(null);
+  const [statusBusy,setStatusBusy] = useState<string|null>(null);
+  const statusLabels: Record<Appointment['status'], string> = {
+    pending: 'Pendente', confirmed: 'Confirmado', checked_in: 'Chegou', in_service: 'Em atendimento',
+    completed: 'Concluído', cancelled: 'Cancelado', no_show: 'Não compareceu',
+  };
 
   async function refresh() {
     setLoading(true); setError('');
@@ -132,6 +137,20 @@ export function AgendaPage() {
     }
   }
 
+  async function markStatus(appointment: Appointment, status: 'checked_in' | 'completed') {
+    if (session.isDemo || statusBusy) return;
+    setError(''); setMessage(''); setStatusBusy(appointment.id);
+    try {
+      await updateAppointmentStatus(session.tenant.id, appointment.id, status);
+      await refresh();
+      setMessage(status === 'checked_in' ? 'Chegada registrada.' : 'Atendimento concluído.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Não foi possível atualizar o atendimento.');
+    } finally {
+      setStatusBusy(null);
+    }
+  }
+
   const nameForPatient = (id: string) => patients.find(patient => patient.id === id)?.name ?? 'Paciente';
   const nameForResource = (id?: string) => resources.find(resource => resource.id === id)?.name ?? '—';
 
@@ -162,9 +181,12 @@ export function AgendaPage() {
       {loading ? <tr><td colSpan={6}>Carregando agenda…</td></tr> : appointments.length === 0 ? <tr><td colSpan={6}>Nenhum atendimento para o dia selecionado.</td></tr> : appointments.map(appointment => <tr key={appointment.id}>
         <td data-label="Horário"><b>{new Date(appointment.startsAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}–{new Date(appointment.endsAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b></td>
         <td data-label="Paciente">{nameForPatient(appointment.patientId)}</td><td data-label="Profissional">{professionals.find(person => person.id === appointment.professionalId)?.displayName ?? '—'}</td>
-        <td data-label="Recurso">{nameForResource(appointment.resourceId)}</td><td data-label="Status"><span className={'status-pill ' + appointment.status}>{appointment.status}</span></td>
+        <td data-label="Recurso">{nameForResource(appointment.resourceId)}</td><td data-label="Status"><span className={'status-pill ' + appointment.status}>{statusLabels[appointment.status] ?? appointment.status}</span></td>
         <td data-label="Ações" className="row-actions">{session.permissions.includes('appointments.manage') && !session.isDemo && !['completed', 'cancelled', 'no_show'].includes(appointment.status) &&
-          <><button className="text-button" type="button" onClick={() => beginReschedule(appointment)}>Remarcar</button>
+          <>
+          {appointment.status==='confirmed'&&<button className="text-button" disabled={!!statusBusy} type="button" onClick={()=>void markStatus(appointment,'checked_in')}>Marcar chegada</button>}
+          {['checked_in','in_service'].includes(appointment.status)&&session.permissions.includes('clinical.write')&&<button className="text-button" disabled={!!statusBusy} type="button" onClick={()=>void markStatus(appointment,'completed')}>Concluir atendimento</button>}
+          <button className="text-button" type="button" onClick={() => beginReschedule(appointment)}>Remarcar</button>
           {cancelPendingId===appointment.id?<span>
             Cancelar esta consulta?
             <button className="text-button danger-link" type="button" onClick={()=>void cancel(appointment)}>Confirmar cancelamento</button>
