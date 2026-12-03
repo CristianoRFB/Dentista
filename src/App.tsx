@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { LandingPage } from './modules/public/LandingPage';
 import { FeaturePage } from './modules/public/FeaturePage';
@@ -25,6 +26,10 @@ import { CatalogsPage } from './modules/tenant/CatalogsPage';
 import { IntakeReviewPage } from './modules/tenant/IntakeReviewPage';
 import { BookingInvitesPage } from './modules/tenant/BookingInvitesPage';
 
+const WorkflowLab = import.meta.env.VITE_ENABLE_WORKFLOW_LAB === 'true'
+  ? lazy(() => import('./modules/lab/WorkflowLab').then(module => ({ default: module.WorkflowLab })))
+  : null;
+
 export function App() {
   return (
     <>
@@ -33,6 +38,7 @@ export function App() {
         <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
+      {WorkflowLab && <Route path="/laboratorio" element={<Suspense fallback={<main className="state-page" role="status">Carregando treinamento…</main>}><WorkflowLab /></Suspense>} />}
       <Route path="/precos" element={<PricingPage />} />
       <Route path="/recursos/:feature" element={<FeaturePage />} />
       <Route path="/:tenantSlug" element={<TenantPublicSite />} />
@@ -55,7 +61,9 @@ export function App() {
             <Route element={<TenantPermissionGate permission="appointments.manage" feature="agenda" />}><Route path="convites-agenda" element={<BookingInvitesPage />} /></Route>
             <Route element={<TenantPermissionGate permission="patients.read" feature="patients" />}><Route path="pacientes" element={<PatientsPage />} /></Route>
             <Route element={<TenantPermissionGate permission="clinical.read" feature="clinical_records" />}><Route path="pacientes/:patientId/clinico" element={<PatientClinicalPage />} /><Route path="pacientes/:patientId/odontograma" element={<PatientOdontogramPage />} /><Route path="pacientes/:patientId/tratamento" element={<PatientTreatmentPage />} /></Route>
-            <Route element={<TenantPermissionGate permission="clinical.read" feature="clinical_photos" />}><Route path="pacientes/:patientId/fotos" element={<ClinicalPhotosPage />} /></Route>
+            <Route element={<TenantPermissionGate permission="clinical.read" feature="clinical_photos" />}><Route path="pacientes/:patientId/fotos" element={import.meta.env.VITE_ENABLE_CLINICAL_MEDIA === 'true'
+              ? <ClinicalPhotosPage />
+              : <section className="state-page"><h1>Fotos clínicas indisponíveis</h1><p>Este ambiente não tem armazenamento privado de fotos habilitado. Os demais dados clínicos não são afetados.</p></section>} /></Route>
           </Route>
         </Route>
       </Route>

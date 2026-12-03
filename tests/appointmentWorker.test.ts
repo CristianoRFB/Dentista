@@ -121,6 +121,17 @@ async function fakeFirestoreFetch(input: RequestInfo | URL, init?: RequestInit) 
     return jsonResponse({ transaction: id });
   }
 
+  if (url.pathname.endsWith(':batchGet')) {
+    const tx = transactions.get(String(body.transaction));
+    if (!tx || !Array.isArray(body.documents)) return jsonResponse({error:{status:'INVALID_ARGUMENT'}},400);
+    return jsonResponse(body.documents.map((name:string)=>{
+      const path=name.slice(name.indexOf(pathMarker)+pathMarker.length);
+      tx.reads.add(path);
+      const data=documents.get(path);
+      return data?{found:firestoreDocument(path,data)}:{missing:name};
+    }));
+  }
+
   if (url.pathname.endsWith(':rollback')) {
     if (typeof body.transaction === 'string') transactions.delete(body.transaction);
     return jsonResponse({});
@@ -278,6 +289,55 @@ describe('Worker de agendamentos — validação e persistência', () => {
       save({ startsAt: '2026-10-08T15:30:00.000Z', endsAt: '2026-10-08T16:30:00.000Z', resourceId: 'chair-b' }),
     ]);
     expect(results.map(response => response.status).sort()).toEqual([200, 409]);
+  });
+});
+
+describe('Worker de agenda — chegada e conclusão', () => {
+  const member='tenants/A/memberships/dentist-a';
+  const change=(id:string,status:unknown,tenantId='A')=>appointmentWorker.fetch(new Request('https://worker.test/v1/appointments/'+id+'/status', {
+    method:'POST',
+    headers:{ Authorization:'Bearer valid-test-token', Origin:'https://app.test', 'Content-Type':'application/json' },
+    body:JSON.stringify({tenantId,status}),
+  }),workerEnv);
+  const setRole=(role:string, permissions:string[])=>documents.set(member,{userId:'dentist-a',tenantId:'A',role,status:'active',permissions});
+  it('restringe a conclusão à permissão clínica efetiva e exige chegada antes de concluir', async()=>{
+    setRole('dentist',['appointments.manage','clinical.write']);
+    expect((await change('appt-a','completed')).status).toBe(409);
+    setRole('receptionist',['appointments.manage','clinical.write']);
+    expect((await change('appt-a','checked_in')).status).toBe(200);
+    expect((await change('appt-a','completed')).status).toBe(403);
+    setRole('assistant',['appointments.manage','clinical.write']);
+    expect((await change('appt-a','checked_in')).status).toBe(403);
+    setRole('dentist',['appointments.manage','clinical.write']);
+    expect((await change('appt-a','completed')).status).toBe(200);
+    expect((await change('appt-a','checked_in')).status).toBe(409);
+    expect(documents.get('tenants/A/appointments/appt-a')?.status).toBe('completed');
+  });
+  it('nega alteração de outro tenant, payload inválido e estado cancelado', async()=>{
+    expect((await change('appt-a','checked_in','B')).status).toBe(403);
+    expect((await change('appt-a','confirmed')).status).toBe(400);
+    setRole('dentist',['appointments.manage','clinical.write']);
+    const item=documents.get('tenants/A/appointments/appt-a')!;
+    documents.set('tenants/A/appointments/appt-a',{...item,status:'cancelled'});
+    expect((await change('appt-a','checked_in')).status).toBe(409);
+    expect(documents.get('tenants/A/appointments/appt-a')?.status).toBe('cancelled');
+  });
+  it('mantém campos, lock e histórico; repetições concorrentes geram um único evento', async()=>{
+    const created=await save();
+    const item=await created.json() as {id:string};
+    expect(created.status).toBe(200);
+    setRole('dentist',['appointments.manage','clinical.write']);
+    const outcomes=await Promise.all([change(item.id,'checked_in'),change(item.id,'checked_in')]);
+    expect(outcomes.map(result=>result.status)).toEqual([200,200]);
+    expect((await change(item.id,'completed')).status).toBe(200);
+    const path='tenants/A/appointments/'+item.id;
+    expect(documents.get(path)).toMatchObject({ patientId:'patient-a', professionalId:'prof-a', status:'completed' });
+    const lockRows=[...documents.entries()].filter(([path])=>path.startsWith('tenants/A/scheduleLocks/')).flatMap(([,x])=>x.reservations as Array<{id:string;status:string}>);
+    expect(lockRows.find(r=>r.id===item.id)?.status).toBe('completed');
+    const audit=[...documents.values()].filter(row=>row.resourceId===item.id);
+    expect(audit.filter(row=>row.action==='appointment.check_in')).toHaveLength(1);
+    expect(audit.filter(row=>row.action==='appointment.complete')).toHaveLength(1);
+    expect((await save()).status).toBe(409);
   });
 });
 

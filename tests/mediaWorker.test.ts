@@ -111,6 +111,15 @@ beforeAll(async () => {
         }
         return new Response(JSON.stringify({ transaction: 'media-test-transaction' }), { status: 200 });
       }
+      if (url.pathname.endsWith(':batchGet')) {
+        const body=JSON.parse(String(init?.body??'{}')) as {documents?:string[]};
+        const rows=(body.documents??[]).map(name=>{
+          const path=name.split('/documents/')[1]??'';
+          const data=documents.get(path);
+          return data?{found:firestoreDoc(path,data)}:{missing:name};
+        });
+        return new Response(JSON.stringify(rows),{status:200});
+      }
       if (url.pathname.endsWith(':commit')) {
         const body = init?.body ? JSON.parse(String(init.body)) as { writes?: unknown[] } : {};
         writes.push(...(body.writes ?? []));

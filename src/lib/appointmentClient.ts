@@ -41,3 +41,18 @@ export async function cancelAppointment(tenantId: string, appointmentId: string)
   const response = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
   if (!response.ok) throw new Error('Não foi possível cancelar o agendamento.');
 }
+
+export async function updateAppointmentStatus(tenantId: string, appointmentId: string, status: 'checked_in' | 'completed') {
+  if (!workerUrl) throw new Error('A API operacional ainda não foi configurada.');
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw new Error('Autenticação necessária');
+  const response = await fetch(workerUrl.replace(/\/$/, '') + '/v1/appointments/' + encodeURIComponent(appointmentId) + '/status', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tenantId, status }),
+  });
+  if (response.status === 409) throw new Error('O atendimento mudou de estado. Atualize a agenda e tente de novo.');
+  if (response.status === 403) throw new Error('Seu perfil não pode fazer esta alteração.');
+  if (!response.ok) throw new Error('Não foi possível atualizar o atendimento.');
+  return await response.json() as { id: string; status: 'checked_in' | 'completed' };
+}

@@ -195,9 +195,19 @@ async function firestoreRequest<T>(url: string, token: string, init: RequestInit
 }
 
 async function getDocument(env: Env, token: string, path: string, transaction?: string) {
-  const url = new URL(firestoreRoot(env) + '/' + encodedDocumentPath(path));
-  if (transaction) url.searchParams.set('transaction', transaction);
-  const result = await firestoreRequest<FsDocument>(url.toString(), token);
+  if (transaction) {
+    // BatchGet carries the transaction in the request body and is supported by
+    // both production Firestore and the Emulator. An absent document is explicit.
+    const name = firestoreDocumentName(env, path);
+    const result = await firestoreRequest<Array<{ found?: FsDocument; missing?: string }>>(firestoreRoot(env) + ':batchGet', token, {
+      method: 'POST', body: JSON.stringify({ documents: [name], transaction }),
+    });
+    if (!Array.isArray(result)) throw new HttpError(503, 'firestore_transaction_read_unavailable');
+    const matched = result.find(item => item.found?.name === name || item.missing === name);
+    if (!matched) throw new HttpError(503, 'firestore_transaction_read_unavailable');
+    return decodeDocument(matched.found);
+  }
+  const result = await firestoreRequest<FsDocument>(firestoreRoot(env) + '/' + encodedDocumentPath(path), token);
   return decodeDocument(result ?? undefined);
 }
 
@@ -557,6 +567,65 @@ async function cancelAppointment(env: Env, uid: string, tenantId: string, appoin
       if (error instanceof HttpError) throw error;
       if (error instanceof FirestoreError) throw new HttpError(error.status === 400 ? 409 : 503, 'firestore_transaction_failed');
       throw new HttpError(503, 'appointment_cancel_failed');
+    }
+  }
+  throw new HttpError(409, 'schedule_changed_retry');
+}
+
+async function transitionAppointment(env: Env, uid: string, tenantId: string, appointmentId: string, next: unknown) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(tenantId) || !/^[A-Za-z0-9_-]{1,128}$/.test(appointmentId)
+    || (next !== 'checked_in' && next !== 'completed')) throw new HttpError(400, 'invalid_appointment_status');
+  const token = await serviceAccountToken(env);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const transaction = await beginTransaction(env, token);
+    try {
+      const { membership } = await verifyAppointmentAccess(env, token, transaction, uid, tenantId);
+      if (next === 'completed' && !hasRolePermission(membership, 'clinical.write')) {
+        throw new HttpError(403, 'clinical_permission_required');
+      }
+      const path = 'tenants/' + tenantId + '/appointments/' + appointmentId;
+      const appointment = await getDocument(env, token, path, transaction);
+      if (!appointment || appointment.tenantId !== tenantId) throw new HttpError(404, 'appointment_unavailable');
+      const previous = appointment.status;
+      if (previous === next) {
+        await rollbackTransaction(env, token, transaction);
+        return { id: appointmentId, status: next };
+      }
+      if (next === 'checked_in' ? previous !== 'confirmed' : !['checked_in', 'in_service'].includes(String(previous))) {
+        throw new HttpError(409, 'invalid_appointment_transition');
+      }
+      const window: AppointmentWindow = {
+        professionalId: String(appointment.professionalId),
+        resourceId: typeof appointment.resourceId === 'string' ? appointment.resourceId : undefined,
+        startsAt: String(appointment.startsAt), endsAt: String(appointment.endsAt),
+      };
+      if (!isValidAppointmentWindow(window)) throw new HttpError(409, 'appointment_schedule_invalid');
+      const locks = await readLockDocuments(env, token, transaction, tenantId,
+        scheduleLockIds(window).map(id => 'tenants/' + tenantId + '/scheduleLocks/' + id));
+      const now = new Date();
+      const writes: unknown[] = [];
+      for (const [lockPath, lock] of locks) {
+        if (!lock || lock.tenantId !== tenantId || !Array.isArray(lock.reservations)) continue;
+        const reservations = lock.reservations as FsReservation[];
+        if (!reservations.some(item => item.id === appointmentId)) continue;
+        writes.push(documentPatch(env, lockPath, {
+          reservations: reservations.map(item => item.id === appointmentId ? { ...item, status: next } : item),
+          updatedAt: now,
+        }));
+      }
+      writes.push(documentPatch(env, path, { status: next, updatedAt: now, updatedBy: uid }));
+      writes.push(documentWrite(env, 'tenants/' + tenantId + '/auditLogs/' + crypto.randomUUID(), {
+        tenantId, actorId: uid, actorRole: membership.role, resourceType: 'appointment', resourceId: appointmentId,
+        action: next === 'checked_in' ? 'appointment.check_in' : 'appointment.complete', previousStatus: previous, status: next, timestamp: now,
+      }, true));
+      await commitTransaction(env, token, transaction, writes);
+      return { id: appointmentId, status: next };
+    } catch (error) {
+      await rollbackTransaction(env, token, transaction);
+      if (error instanceof FirestoreError && fsStatus(error) && attempt < 4) continue;
+      if (error instanceof HttpError) throw error;
+      if (error instanceof FirestoreError) throw new HttpError(error.status === 400 ? 409 : 503, 'firestore_transaction_failed');
+      throw new HttpError(503, 'appointment_status_update_failed');
     }
   }
   throw new HttpError(409, 'schedule_changed_retry');
@@ -1634,6 +1703,24 @@ async function handle(request: Request, env: Env) {
   }
 
 
+
+  const statusMatch = url.pathname.match(/^\/v1\/appointments\/([A-Za-z0-9_-]{1,128})\/status$/);
+  if (request.method === 'POST' && statusMatch) {
+    if (Number(request.headers.get('Content-Length') ?? '0') > 2048) throw new HttpError(413, 'request_too_large');
+    let payload: Record<string, unknown>;
+    try {
+      const raw = await request.text();
+      if (raw.length > 2048) throw new HttpError(413, 'request_too_large');
+      const value: unknown = JSON.parse(raw);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'invalid_payload');
+      payload = value as Record<string, unknown>;
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(400, 'invalid_json');
+    }
+    const tenantId = typeof payload.tenantId === 'string' ? payload.tenantId : '';
+    return json(request, env, 200, await transitionAppointment(env, user.uid, tenantId, statusMatch[1], payload.status));
+  }
 
   if(request.method==='POST' && url.pathname==='/v1/media/backups/verify') {
     if(Number(request.headers.get('Content-Length')??'0')>4096)

@@ -23,7 +23,7 @@ export function LandingPage() {
     <header className="of-nav marketing-container">
       <Link className="of-brand" to="/"><span aria-hidden="true">O</span> OdontoFlow</Link>
       <nav aria-label="Navegação principal"><a href="#recursos">Recursos</a><Link to="/precos">Planos</Link></nav>
-      <Link className="of-login" to="/platform">Área da equipe →</Link>
+      <Link className="of-login" to="/login">Área da equipe →</Link>
     </header>
     <section className="of-hero marketing-container">
       <div>
@@ -63,6 +63,6 @@ export function LandingPage() {
       </div>
     </section>
     <section className="of-plans marketing-container"><div><span className="of-kicker">03 / PLANOS</span><h2>Do consultório à equipe.</h2><p>Compare os limites de profissionais e veja o que está incluído em cada plano.</p></div><Link className="of-cta" to="/precos">Comparar planos →</Link></section>
-    <footer className="of-footer marketing-container"><Link className="of-brand" to="/"><span aria-hidden="true">O</span> OdontoFlow</Link><Link to="/platform">Área da equipe →</Link></footer>
+    <footer className="of-footer marketing-container"><Link className="of-brand" to="/"><span aria-hidden="true">O</span> OdontoFlow</Link><Link to="/login">Área da equipe →</Link></footer>
   </main>;
 }
