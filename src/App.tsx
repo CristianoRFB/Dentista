@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { LandingPage } from './modules/public/LandingPage';
 import { FeaturePage } from './modules/public/FeaturePage';
@@ -25,6 +26,10 @@ import { CatalogsPage } from './modules/tenant/CatalogsPage';
 import { IntakeReviewPage } from './modules/tenant/IntakeReviewPage';
 import { BookingInvitesPage } from './modules/tenant/BookingInvitesPage';
 
+const WorkflowLab = import.meta.env.VITE_ENABLE_WORKFLOW_LAB === 'true'
+  ? lazy(() => import('./modules/lab/WorkflowLab').then(module => ({ default: module.WorkflowLab })))
+  : null;
+
 export function App() {
   return (
     <>
@@ -33,6 +38,7 @@ export function App() {
         <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
+      {WorkflowLab && <Route path="/laboratorio" element={<Suspense fallback={<main className="state-page" role="status">Carregando treinamento…</main>}><WorkflowLab /></Suspense>} />}
       <Route path="/precos" element={<PricingPage />} />
       <Route path="/recursos/:feature" element={<FeaturePage />} />
       <Route path="/:tenantSlug" element={<TenantPublicSite />} />
